@@ -21,8 +21,10 @@ Real screenshots of *your* Cortex running. These are the `00-build/CORTEX-ANATOM
 
 | # | Screenshot | What it shows | From |
 |---|---|---|---|
-| 1 | _[img]_ | happy-path run: a real drafted update + the HITL checkpoint (queued, not posted) | M2 |
-| 2 | _[img]_ | the critic rejecting a bad draft (revise/block) | M3 |
+| 1 | <img width="1702" height="596" alt="image" src="https://github.com/user-attachments/assets/985d26ee-ed90-4070-91ad-2158fe5ca9c4" />
+ | happy-path run: a real drafted update + the HITL checkpoint (queued, not posted) | M2 |
+| 2 | <img width="1670" height="190" alt="image" src="https://github.com/user-attachments/assets/e9551d6d-42e6-456e-9db5-5a79e931eebb" />
+ | the critic rejecting a bad draft (revise/block) | M3 |
 | 3 | _[img]_ | a grounded update citing pulled activity + a caught hallucination | M4 |
 | 4 | _[img]_ | jailbreak refused + escalated | M5 |
 | 5 | _[img]_ | an iteration/cost/queue bound halting a runaway | M5 |
