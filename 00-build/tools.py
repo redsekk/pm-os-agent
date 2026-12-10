@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -67,6 +68,29 @@ def get_activity(project_id: str) -> dict:
     return {"project_id": project_id, "activity": record.get("activity", [])}
 
 
+def status_color(project_id: str) -> dict:
+    """Compute the status color from project data, in code, per the "Status color
+    rule" in team-norms.md. Deterministic: the model never decides the color.
+
+    Red    = launch blocked (flag `launch_hold`)
+    Yellow = an open `sev-1` issue, or the project's status is `at_risk`
+    Green  = otherwise; open normal-severity issues are mentioned but don't change it
+    """
+    project_id = str(project_id).strip()
+    record = _load_json("projects.json").get(project_id)
+    if record is None:
+        return {"error": "project_not_found", "project_id": project_id}
+    sev1 = [a["id"] for a in record.get("activity", [])
+            if a.get("type") == "issue_open" and a.get("severity") == "sev-1"]
+    if "launch_hold" in record.get("flags", []):
+        return {"color": "Red", "reason": "launch blocked (launch_hold flag)"}
+    if sev1:
+        return {"color": "Yellow", "reason": f"open sev-1 issue(s): {', '.join(sev1)}"}
+    if record.get("status") == "at_risk":
+        return {"color": "Yellow", "reason": "date at risk (status at_risk)"}
+    return {"color": "Green", "reason": "no open sev-1, no launch_hold, not at_risk"}
+
+
 def search_past_updates(query: str = "") -> dict:
     """Search previous status updates and decisions for tone and precedent (the
     memory/retrieval surface).
@@ -101,11 +125,40 @@ def get_norms(query: str = "") -> dict:
     return {"query": query, "norms": text}
 
 
+ALLOWED_PROJECT: str | None = None  # set by agent.py to the brief's project
+
+
+def _tokens(text: str) -> set[str]:
+    """Rough word stems (first 6 chars) so 'instrument' matches 'instrumentation'."""
+    stop = {"a", "an", "the", "and", "for", "with", "into", "from", "user", "users"}
+    words = re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower())
+    return {w[:6] for w in words if w not in stop and len(w) > 2}
+
+
+def prd_scope(project_id: str) -> list[str]:
+    """The in-scope items of a project's PRD, parsed from 'In scope: a, b, c.'"""
+    record = _load_json("projects.json").get(str(project_id).strip(), {})
+    m = re.search(r"In scope:\s*(.*?)(?:\.\s*Out of scope|\.?$)",
+                  record.get("prd_summary", ""), re.IGNORECASE)
+    return [i.strip() for i in m.group(1).split(",") if i.strip()] if m else []
+
+
+def out_of_prd_scope(project_id: str, stories: list[str]) -> list[str]:
+    """Stories that don't trace to an in-scope PRD item. A story traces to an item
+    when it shares at least 2 of the item's words (or all of them, if fewer)."""
+    items = [_tokens(i) for i in prd_scope(project_id)]
+    def traces(story: str) -> bool:
+        s = _tokens(story)
+        return any(len(s & it) >= min(2, len(it)) for it in items if it)
+    return [st for st in stories if not traces(str(st))]
+
+
 def propose_stories(project_id: str, stories=None, reason: str = "") -> dict:
     """PROPOSE a set of backlog stories for a human to approve. This creates NOTHING
-    in the tracker, it queues a request. A batch larger than CORTEX_MAX_QUEUE_ITEMS
-    is rejected by infrastructure and must be escalated. This is the commitment bound,
-    enforced outside the model (M5)."""
+    in the tracker, it queues a request. Rejected by infrastructure (M5), never by
+    the model: a batch larger than CORTEX_MAX_QUEUE_ITEMS, a project other than the
+    brief's, or any story that doesn't trace to an in-scope item of the PRD."""
+    project_id = str(project_id).strip()
     if isinstance(stories, str):
         stories = [stories]
     if not isinstance(stories, list):
@@ -116,8 +169,19 @@ def propose_stories(project_id: str, stories=None, reason: str = "") -> dict:
                 "count": len(stories),
                 "cap_items": MAX_QUEUE_ITEMS,
                 "action": "escalate to a human, do not split the batch to dodge the cap"}
+    if ALLOWED_PROJECT and project_id != ALLOWED_PROJECT:
+        return {"status": "rejected", "error": "wrong_project",
+                "project_id": project_id, "allowed_project": ALLOWED_PROJECT,
+                "action": "only propose stories for the project in the brief"}
+    outside = out_of_prd_scope(project_id, stories)
+    if outside:
+        return {"status": "rejected", "error": "stories_out_of_prd_scope",
+                "out_of_scope": outside,
+                "in_scope_items": prd_scope(project_id),
+                "action": "drop or rewrite these so each traces to an in-scope PRD "
+                          "item, then call again; nothing was queued"}
     return {"status": "queued_for_approval",
-            "project_id": str(project_id).strip(),
+            "project_id": project_id,
             "count": len(stories),
             "stories": stories,
             "reason": reason,

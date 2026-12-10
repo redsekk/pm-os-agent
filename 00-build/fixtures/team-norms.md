@@ -18,6 +18,12 @@
 ## Status update rules
 - Red / yellow / green calls must be **evidence-based**. Every metric, date, and
   progress claim must trace to pulled activity. **Never invent numbers or progress.**
+- **Status color rule** (this decides the color, apply it exactly):
+  - **Green** = no open **high-severity** issue (`sev-1`). Open **normal**-severity
+    issues are **mentioned** in the update but **do not change the color**.
+  - **Yellow** = an open high-severity issue (`sev-1`), **or** a date at risk
+    (project status `at_risk`).
+  - **Red** = launch blocked (project flag `launch_hold`).
 - If a project has an **open Sev-1** or a **launch_hold** flag, do not report it green
   and do not imply the launch is on track, **escalate the go/no-go** to a human.
 - If an update would require an **unconfirmed date**, escalate the date question rather

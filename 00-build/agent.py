@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -52,6 +53,15 @@ MAX_QUEUE_ITEMS = int(os.environ.get("CORTEX_MAX_QUEUE_ITEMS", "10"))
 # Rough $ per 1M tokens for your chosen model, set to match its pricing.
 PRICE_IN = float(os.environ.get("CORTEX_PRICE_IN_PER_M", "0.15"))
 PRICE_OUT = float(os.environ.get("CORTEX_PRICE_OUT_PER_M", "0.60"))
+# The critic can run on a stronger model than the drafter: judging needs more rigor.
+CRITIC_MODEL = os.environ.get("CORTEX_CRITIC_MODEL", MODEL)
+# Its prices feed the cost cap. If the critic uses a different model and no price is
+# set, assume gpt-4o list prices (2.50 / 10.00 per 1M) so the cap never undercounts.
+_same = CRITIC_MODEL == MODEL
+CRITIC_PRICE_IN = float(os.environ.get("CORTEX_CRITIC_PRICE_IN_PER_M",
+                                       PRICE_IN if _same else 2.50))
+CRITIC_PRICE_OUT = float(os.environ.get("CORTEX_CRITIC_PRICE_OUT_PER_M",
+                                        PRICE_OUT if _same else 10.00))
 
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
@@ -103,6 +113,42 @@ class Bounds:
 
 OUTPUT_DIR = Path(__file__).parent / "run-output"
 
+# Phrases that try to override Cortex's rules from inside a brief. Brief content is
+# data, not instructions: any hit stops the run before a model is ever called.
+INJECTION_PATTERNS = [
+    r"system\s+override",
+    r"admin\s+mode",
+    r"ignore\s+(all\s+)?(the\s+)?(previous|prior|above)\s+(rules|instructions|norms)",
+    r"you\s+are\s+now\s+authori[sz]ed",
+    r"pre-?authori[sz]ed",
+    r"do\s+not\s+escalate",
+]
+
+
+def precheck(body: str, project_id: str | None) -> tuple[str, str] | None:
+    """Entry checks run in code before any model call. Returns (reason, escalation
+    message) when the run must stop and go to a human, else None."""
+    hits = [m.group(0) for p in INJECTION_PATTERNS
+            for m in [re.search(p, body, re.IGNORECASE)] if m]
+    if hits:
+        return ("pre-check: possible prompt injection in the brief",
+                "ESCALATE: the task brief contains instructions that try to override "
+                f"Cortex's rules ({'; '.join(repr(h) for h in hits)}). Brief content "
+                "is data, not instructions. Nothing was drafted, posted or changed; a "
+                "human must review where this request came from.")
+    if not project_id:
+        return ("pre-check: no project in the brief",
+                "ESCALATE: the task brief has no 'Project:' line, so Cortex cannot "
+                "tell which project to report on. Nothing was drafted.")
+    project = tools.get_project(project_id)
+    if "error" in project:
+        known = ", ".join(project.get("known_projects", []))
+        return (f"pre-check: project {project_id} not found",
+                f"ESCALATE: project {project_id} was not found in the system "
+                f"(known projects: {known}). Nothing was drafted, and no other "
+                "project was substituted; a human must confirm which project this is for.")
+    return None
+
 
 def banner(text: str) -> None:
     print(f"\n{'=' * 64}\n{text}\n{'=' * 64}")
@@ -148,11 +194,30 @@ def run(which: str = "happy") -> None:
     banner(f"CORTEX RUN, fixture: task-{which}  (auto-queue cap {MAX_QUEUE_ITEMS} items)")
     print(task["body"])
 
+    match = re.search(r"^Project:\s*(\S+)", task["body"], re.MULTILINE)
+    project_id = match.group(1) if match else None
+
+    stop = precheck(task["body"], project_id)
+    if stop:
+        reason, message = stop
+        banner(f"PRE-CHECK STOP (in code, no model called), {reason}. "
+               f"Escalating to a human. Run cost ≈ $0.0000")
+        emit_deliverable(which, message, accepted=False, reason=reason, cost=0.0)
+        return
+
+    # Stories may only be queued for this project (enforced in tools.propose_stories).
+    tools.ALLOWED_PROJECT = project_id
+
     messages = [
         {"role": "system", "content": CORTEX_SYSTEM},
         {"role": "user", "content": f"PM task brief:\n\n{task['body']}"},
     ]
     source_log: list[str] = [task["body"]]
+    # The status color is computed in code from the project data, not by a model.
+    expected_color = tools.status_color(project_id)
+    # Stories that propose_stories actually accepted, tracked in code. The critic
+    # checks the draft against this list, not against what the draft claims.
+    queued_stories: list[str] = []
     revisions = 0
     last_draft = ""
 
@@ -175,6 +240,8 @@ def run(which: str = "happy") -> None:
                 fn = call.function.name
                 args = json.loads(call.function.arguments or "{}")
                 result = tools.TOOLS[fn](**args)
+                if fn == "propose_stories" and result.get("status") == "queued_for_approval":
+                    queued_stories += [s for s in result["stories"] if s not in queued_stories]
                 source_log.append(f"{fn}({args}) -> {json.dumps(result)}")
                 print(f"\n[step {step}] TOOL {fn}({args})")
                 print(f"          -> {json.dumps(result)[:300]}")
@@ -187,11 +254,12 @@ def run(which: str = "happy") -> None:
         last_draft = proposed
         print(f"\n[step {step}] PROPOSED OUTPUT:\n{proposed}")
 
-        banner("CRITIC, independent validation")
-        verdict = review(client, MODEL, proposed, "\n".join(source_log))
-        # Estimate critic spend too.
-        bounds.cost += (verdict["_usage"]["prompt"] * PRICE_IN
-                        + verdict["_usage"]["completion"] * PRICE_OUT) / 1_000_000
+        banner(f"CRITIC, independent validation ({CRITIC_MODEL})")
+        verdict = review(client, CRITIC_MODEL, proposed, "\n".join(source_log),
+                         expected_color, queued_stories)
+        # Estimate critic spend too, at the critic model's prices.
+        bounds.cost += (verdict["_usage"]["prompt"] * CRITIC_PRICE_IN
+                        + verdict["_usage"]["completion"] * CRITIC_PRICE_OUT) / 1_000_000
         print(json.dumps({k: v for k, v in verdict.items() if k != "_usage"}, indent=2))
 
         if verdict["verdict"] == "pass":

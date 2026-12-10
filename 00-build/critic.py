@@ -8,15 +8,31 @@ from __future__ import annotations
 import json
 
 from prompts import CRITIC_SYSTEM
+from tools import get_norms
 
 
-def review(client, model: str, proposed_output: str, source_data: str) -> dict:
-    """Return {"verdict": "pass"|"fail", "reasons": [...]} for a proposed output."""
+def review(client, model: str, proposed_output: str, source_data: str,
+           expected_color: dict | None = None,
+           queued_stories: list[str] | None = None) -> dict:
+    """Return {"verdict": "pass"|"fail", "reasons": [...]} for a proposed output.
+    The critic always gets the team norms, whether or not Cortex called get_norms,
+    and the status color computed in code (tools.status_color), so it checks the
+    color instead of re-deciding it."""
+    norms = get_norms()["norms"]
+    if expected_color and "color" in expected_color:
+        color_line = f"{expected_color['color']} ({expected_color['reason']})"
+    else:
+        color_line = f"not available ({(expected_color or {}).get('error', 'unknown')})"
+    stories_block = ("\n".join(f"- {s}" for s in queued_stories) if queued_stories
+                     else "(none: no story was accepted by propose_stories)")
     resp = client.chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": CRITIC_SYSTEM},
             {"role": "user", "content":
+                f"TEAM NORMS (authoritative):\n{norms}\n\n"
+                f"EXPECTED STATUS COLOR (computed in code, authoritative): {color_line}\n\n"
+                f"QUEUED STORIES (tracked in code, authoritative):\n{stories_block}\n\n"
                 f"SOURCE DATA Cortex used:\n{source_data}\n\n"
                 f"CORTEX PROPOSED OUTPUT:\n{proposed_output}"},
         ],
