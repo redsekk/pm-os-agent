@@ -58,3 +58,5 @@ This rule fixes the flip-flop seen in the first runs, where the critic rejected 
 ## What I'm least sure about
 
 How strict the stuck limit should be. 2 revisions may escalate too often on good-enough drafts. I will revisit it with evals in Module 5.
+
+**Implementation note:** the status color is computed deterministically in code (open sev-1, at_risk, launch_hold) and passed to the critic as a fact. In early runs, the model critic quoted the rule and then concluded the opposite, so a rule that can be written in code is not left to the model.
