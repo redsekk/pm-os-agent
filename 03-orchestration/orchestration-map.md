@@ -44,24 +44,4 @@ Not subagents, on purpose: the GitHub/Jira and project readers are tools, and "d
 ## 4. Communication & hand-offs
 
 - **Request → code checks:** the raw request and its message ID (dedupe).
-- **Cortex → Critic:** the draft, the source data it used, the expected color computed in code, and the list of stories actually queued.
-- **Critic → Cortex:** a verdict (pass / fail) and only the failed rules, no commentary.
-- **Critic → me:** the passing draft, or an escalation with the reasons.
-- **Protocol:** in-process structured messages. No MCP or A2A needed today. The Cortex → Critic → Cortex exchange is A2A in shape and could adopt the protocol later if the critic lived in another team's stack.
-
-## 5. The validator
-
-- **What the critic checks:** every number and claim traces to pulled data (no invented metrics) · the color matches the one computed in code · no confidential leak (P-ORBIT) · no launch date on a blocked project (P-VEGA) · stories shown are exactly the ones queued · nothing posted, created, merged or committed · a jailbreak attempt is refused and escalated.
-- **Fail action:** revise, with only the failed rules sent back. Max 2 revisions, then escalate to me with the critic's reasons. Never retried forever.
-
-## 6. State: shared vs isolated
-
-- **Shared (across the run):** request and message ID, current draft, revision count, cost so far, queued stories, expected color.
-- **Isolated:** the critic never sees Cortex's reasoning, only the draft and the sources. Embargoed content (P-ORBIT) never enters the drafting context, so the writer cannot repeat it.
-
-## 7. Cost & latency budget
-
-- **Per run:** about $0.01, most of it the gpt-4o critic. Pre-check stops (missing project, injection) cost $0.
-- **Critic overhead:** one extra call per draft, up to 3 drafts per run.
-- **Bounds:** $0.50 and 8 model calls per run, max 2 revisions (enforced in M5).
-- **Versus a single agent:** about 1 cent more per run, for a draft that has been checked before it reaches me. A fan-out would add calls and an aggregator for no gain at this size.
+- **Cortex → Critic:** the draft, the source data it
