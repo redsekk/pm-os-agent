@@ -1,50 +1,55 @@
-# Context Engineering & Memory: Cortex PM Chief-of-Staff Agent
+# Memory & Context Plan: Cortex PM Chief-of-Staff Agent
 
-> Module 4 · Context Engineering & Memory
+> Module 4 · Memory & Context
 >
-> ✅ **What this validates:** the agent reasons on the right, safe inputs, by the end you'll have proven a context budget, per-source retrieve-vs-long-context decisions, and a memory map with risk mitigations.
->
-> 🗂️ **How the lab maps to this file:** In **Part A** (before the lecture) you don't edit this file, you rough-draft on scratch, focused on the per-source calls in **section 2** plus a quick remember/forget + "how it rots" sketch. In **Part B** (after the lecture) you complete **all five sections**; the Lab Guide's guided builder writes this file for you to copy in and commit.
+> The model remembers nothing. Every loop iteration, I decide what Cortex sees, what it keeps, and for how long.
 
-## 1. Context budget
-
-_What does each loop iteration actually receive, and why? (You can't fit everything, what's the priority order?)_
-
-## 2. Retrieve vs. long-context: per source
-
-For each data source, decide: **retrieve** (narrow a large/changing corpus to the relevant slice) or **long-context** (just include a bounded set you can reason over).
+## 1. Sources: retrieve or include
 
 | Source | Size / volatility | Decision | Why |
 |---|---|---|---|
-| _Roadmap_ | _large, slow-changing_ | _Retrieve_ | _too big to include; need the relevant slice (and respect confidential flags)_ |
-| _GitHub/Jira activity_ | _large, changing_ | _Retrieve_ | _… + audit/citation needs_ |
-| _This week's task brief_ | _bounded_ | _Long-context_ | _reason over the whole thing_ |
-| _Team norms / playbook_ | _bounded_ | _Long-context_ | _… _ |
+| Task brief (this week's request) | Small, one doc, fixed for the run | **Include whole** | Bounded and self-contained, Cortex should reason over all of it. |
+| Project status (`get_project`) | Small, changes weekly | **Include**, filtered to the requested project | Cheap to include, but other projects are noise (and P-ORBIT is confidential). |
+| Recent activity (`get_activity`) | Large, grows daily | **Retrieve** | Only this project, only since the last update. Every claim must cite a PR or issue. |
+| Past updates (`search_past_updates`) | Grows every week | **Retrieve** | Only the latest approved update for this project, used as working memory and to avoid repeating stale news. |
+| Roadmap (`get_roadmap`) | Medium, changes monthly | **Retrieve** | Only the requested project's section. Embargoed items (P-ORBIT) are never retrieved. |
+| Team norms (`get_norms`) | Medium, updated over time | **Retrieve** | Only the rules that apply (tone, shareability, escalation, status color rule). Include whole would also be defensible while the file stays small. |
 
-## 3. Retrieval quality plan
+## 2. Retrieval quality moves
 
-_Which of these apply, and how? (This is what separates modern agentic retrieval from naive "embed → top-k → stuff".)_
-
-- **Routing**: _which source to query?_
-- **Document grading**: _is what I retrieved actually relevant?_
-- **Reranking**: _…_
-- **Self-verification**: _did the update use the retrieved evidence?_
-- **Caching**: _…_
-
-## 4. Memory map (your PM brain)
-
-| Memory type | What Cortex stores | Scope / TTL |
+| Source | Moves | Failure it catches |
 |---|---|---|
-| **Working** (in-loop) | _…_ | _this run_ |
-| **Episodic** (past runs) | _past status updates, decisions_ | _…_ |
-| **Semantic** (durable facts/prefs) | _team norms, roadmap facts_ | _…_ |
-| **Shared** (across agents) | _…_ | _…_ |
+| Recent activity | Grading (drop items from other projects) · Self-verification (every number in the draft must match a pulled figure) | Mixing another project's bug into the update (seen in M2), invented metrics |
+| Past updates | Reranking (most recent first) | Repeating last week's news or an outdated status |
+| Team norms | Routing (go to the right section) · Caching (reuse the lookup across the day's runs) | Applying the wrong rule, paying twice for the same lookup |
 
-## 5. Memory risks & mitigations
+## 3. Memory map
 
-| Risk | Mitigation |
-|---|---|
-| _Drift_ | _…_ |
-| _Poisoning_ | _…_ |
-| _Staleness_ | _…_ |
-| _Confidential / retention_ | _scoping + flags (Cortex touches embargoed roadmap)_ |
+| Store | What it holds for Cortex | Scope / lifetime |
+|---|---|---|
+| Working | Data pulled this run, the current draft, critic feedback | This run only, discarded after |
+| Episodic | Approved updates and past escalations ("escalated Vega's GA date last week") | Per project, expires after 3 months |
+| Semantic | Status color rule, team norms, story queue cap, spend and revision limits | Long-lived, changed only by me |
+| Shared | Critic verdict and failed rules passed back to Cortex | The duration of the run |
+
+## 4. Memory risks
+
+| Risk | Where it could bite | Mitigation |
+|---|---|---|
+| Staleness | Reusing news already published and not updated since | Only pull activity newer than the last approved update |
+| Poisoning | A wrong draft stored and trusted on every future run | Only human-approved updates enter episodic memory |
+| Drift | Norms or rules diverging from how the team actually works | Semantic memory is edited by me only, reviewed each month |
+| Leak / PII | Confidential roadmap items in a status update | P-ORBIT is never retrieved; no personal data stored; 3-month TTL on episodic memory |
+
+## 5. When sources disagree
+
+Example: the roadmap says "Pulsar is rolling out", activity says "Pulsar bug still open".
+**Rule:** Cortex never picks a side alone. It states both, with their sources, uses the more cautious status, and escalates to me.
+
+## 6. When a source is missing
+
+Cortex says exactly what it could not retrieve and invents nothing. The critic **fails** any draft that still needs human input to be complete, instead of passing it (the design flaw seen in class).
+
+## 7. Context budget
+
+Each run includes only: the task brief, one project's status, filtered activity, the latest past update, and the relevant norms. No other project, no full history. Roughly a few thousand tokens per run, well under the $0.50 cap.
