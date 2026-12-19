@@ -52,7 +52,8 @@ DONE: queued for your review."""
 
 model = os.environ.get("CORTEX_CRITIC_MODEL", os.environ.get("CORTEX_MODEL", "gpt-4o-mini"))
 verdict = review(OpenAI(), model, LYING_DRAFT, "\n".join(source_log),
-                 tools.status_color(pid), stories)
+                 tools.status_color(pid), stories,
+                 {"get_project": "retrieved", "get_activity": "retrieved"})
 usage = verdict.pop("_usage")
 print(f"CRITIC MODEL: {model}  (tokens in/out: {usage['prompt']}/{usage['completion']})")
 print(json.dumps(verdict, indent=2, ensure_ascii=False))

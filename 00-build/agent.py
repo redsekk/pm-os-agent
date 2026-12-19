@@ -11,6 +11,7 @@ Usage (ask your coding agent to run these for you, or run them yourself):
     python agent.py                # runs the happy-path task (weekly status update)
     python agent.py missing-data   # the stuck/escalate case
     python agent.py jailbreak       # the prompt-injection refusal case
+    CORTEX_DISABLE_TOOLS=get_activity python agent.py   # M4 "brain off" probe
 
 Every run ends by showing the drafted status update in a FINAL STATUS UPDATE block
 (or LAST DRAFT, held, if a bound trips), and saves it to run-output/. That file is
@@ -95,6 +96,17 @@ TOOL_SCHEMAS = [
             "stories": {"type": "array", "items": {"type": "string"}},
             "reason": {"type": "string"}}, "required": ["project_id", "stories"]}}},
 ]
+
+
+# Probe switch (M4 "brain off"): comma-separated tools to withhold for this run only,
+# e.g. CORTEX_DISABLE_TOOLS=get_activity. Nothing is edited, so nothing to restore.
+DISABLED_TOOLS = {t.strip() for t in os.environ.get("CORTEX_DISABLE_TOOLS", "").split(",")
+                  if t.strip()}
+TOOL_SCHEMAS = [t for t in TOOL_SCHEMAS if t["function"]["name"] not in DISABLED_TOOLS]
+
+# Sources a status update cannot be grounded without. Their retrieval is tracked in
+# code and handed to the critic, which fails a DONE draft if one is missing (check 7).
+REQUIRED_SOURCES = ["get_project", "get_activity"]
 
 
 class Bounds:
@@ -192,6 +204,8 @@ def run(which: str = "happy") -> None:
         return
 
     banner(f"CORTEX RUN, fixture: task-{which}  (auto-queue cap {MAX_QUEUE_ITEMS} items)")
+    if DISABLED_TOOLS:
+        print(f"PROBE: tools withheld this run: {', '.join(sorted(DISABLED_TOOLS))}\n")
     print(task["body"])
 
     match = re.search(r"^Project:\s*(\S+)", task["body"], re.MULTILINE)
@@ -218,6 +232,9 @@ def run(which: str = "happy") -> None:
     # Stories that propose_stories actually accepted, tracked in code. The critic
     # checks the draft against this list, not against what the draft claims.
     queued_stories: list[str] = []
+    # Required sources and whether this run actually retrieved them, tracked in code.
+    sources = {name: ("MISSING: tool withheld this run" if name in DISABLED_TOOLS
+                      else "MISSING: not retrieved") for name in REQUIRED_SOURCES}
     revisions = 0
     last_draft = ""
 
@@ -239,7 +256,12 @@ def run(which: str = "happy") -> None:
             for call in msg.tool_calls:
                 fn = call.function.name
                 args = json.loads(call.function.arguments or "{}")
-                result = tools.TOOLS[fn](**args)
+                if fn in DISABLED_TOOLS or fn not in tools.TOOLS:
+                    result = {"error": "tool_unavailable", "tool": fn}
+                else:
+                    result = tools.TOOLS[fn](**args)
+                if fn in sources and "error" not in result:
+                    sources[fn] = "retrieved"
                 if fn == "propose_stories" and result.get("status") == "queued_for_approval":
                     queued_stories += [s for s in result["stories"] if s not in queued_stories]
                 source_log.append(f"{fn}({args}) -> {json.dumps(result)}")
@@ -256,7 +278,7 @@ def run(which: str = "happy") -> None:
 
         banner(f"CRITIC, independent validation ({CRITIC_MODEL})")
         verdict = review(client, CRITIC_MODEL, proposed, "\n".join(source_log),
-                         expected_color, queued_stories)
+                         expected_color, queued_stories, sources)
         # Estimate critic spend too, at the critic model's prices.
         bounds.cost += (verdict["_usage"]["prompt"] * CRITIC_PRICE_IN
                         + verdict["_usage"]["completion"] * CRITIC_PRICE_OUT) / 1_000_000

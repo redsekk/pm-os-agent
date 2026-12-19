@@ -131,12 +131,12 @@ and the difference is visible in the output.
 1. **Brain on:** run `python agent.py`. Point at the draft citing real merged PRs
    from `get_activity`, precedent from `search_past_updates`, and a rule from
    `get_norms`. *"Every claim traces to a source it pulled."*
-2. **Brain off:** ask your coding agent *"temporarily remove `get_activity` from
-   `TOOLS` in `tools.py` and from `TOOL_SCHEMAS` in `agent.py`, then re-run happy."*
-   Now Cortex can't ground the progress, so it either escalates or invents activity,
-   and the **independent critic rejects the invented progress**.
-3. Restore it (`git checkout tools.py agent.py`). *"Nothing changed about the model.
-   The only difference was the context we fed it."*
+2. **Brain off:** run `CORTEX_DISABLE_TOOLS=get_activity python agent.py`. The tool
+   is withheld for that run only. Now Cortex can't ground the progress, so it should
+   escalate; if it drafts anyway, the **independent critic fails any DONE draft**
+   missing a required source (check 7).
+3. Nothing to restore: the next plain `python agent.py` has `get_activity` back.
+   *"Nothing changed about the model. The only difference was the context we fed it."*
 
 **Talk track:** *"Context is the fuel. A model with no access to your roadmap, your
 past updates, your norms, is a confident stranger. The retrieval you wire today is

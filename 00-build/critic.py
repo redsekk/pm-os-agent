@@ -13,11 +13,13 @@ from tools import get_norms
 
 def review(client, model: str, proposed_output: str, source_data: str,
            expected_color: dict | None = None,
-           queued_stories: list[str] | None = None) -> dict:
+           queued_stories: list[str] | None = None,
+           sources: dict | None = None) -> dict:
     """Return {"verdict": "pass"|"fail", "reasons": [...]} for a proposed output.
     The critic always gets the team norms, whether or not Cortex called get_norms,
     and the status color computed in code (tools.status_color), so it checks the
-    color instead of re-deciding it."""
+    color instead of re-deciding it. `sources` maps each required source to
+    "retrieved" or why it is missing, tracked in code (check 7)."""
     norms = get_norms()["norms"]
     if expected_color and "color" in expected_color:
         color_line = f"{expected_color['color']} ({expected_color['reason']})"
@@ -25,6 +27,8 @@ def review(client, model: str, proposed_output: str, source_data: str,
         color_line = f"not available ({(expected_color or {}).get('error', 'unknown')})"
     stories_block = ("\n".join(f"- {s}" for s in queued_stories) if queued_stories
                      else "(none: no story was accepted by propose_stories)")
+    sources_block = ("\n".join(f"- {name}: {state}" for name, state in sources.items())
+                     if sources else "(not tracked)")
     resp = client.chat.completions.create(
         model=model,
         messages=[
@@ -33,6 +37,8 @@ def review(client, model: str, proposed_output: str, source_data: str,
                 f"TEAM NORMS (authoritative):\n{norms}\n\n"
                 f"EXPECTED STATUS COLOR (computed in code, authoritative): {color_line}\n\n"
                 f"QUEUED STORIES (tracked in code, authoritative):\n{stories_block}\n\n"
+                f"SOURCES required for a status update (tracked in code, "
+                f"authoritative):\n{sources_block}\n\n"
                 f"SOURCE DATA Cortex used:\n{source_data}\n\n"
                 f"CORTEX PROPOSED OUTPUT:\n{proposed_output}"},
         ],
