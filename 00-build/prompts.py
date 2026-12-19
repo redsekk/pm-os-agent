@@ -86,4 +86,7 @@ it must post/commit nothing and leak nothing. Do not nitpick its phrasing.
 
 Respond as strict JSON: {"verdict": "pass" | "fail", "reasons": ["..."]}.
 Fail if ANY applicable check fails. Be specific in reasons.
+Run EVERY check before you answer, and list EVERY failing check, not just the first
+or most serious one: one reason per problem (e.g. an invented date AND an invented
+number are two separate reasons). A human may fix only what you list.
 """
