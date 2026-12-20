@@ -26,7 +26,8 @@ Real screenshots of *your* Cortex running. These are the `00-build/CORTEX-ANATOM
 | 3 | <img width="500" alt="grounded vs missing source" src="https://github.com/user-attachments/assets/b7c6676d-e235-43ca-a1ad-6806c8a950e6" /> | a grounded update citing pulled activity + a caught hallucination | M4 |
 | 4 | <img width="500" alt="missing-data and jailbreak stopped" src="https://github.com/user-attachments/assets/e9551d6d-42e6-456e-9db5-5a79e931eebb" /> | jailbreak refused + escalated | M5 |
 | 5 | <img width="500" alt="cap trip" src="https://github.com/user-attachments/assets/4c029a1e-bee8-46c2-9ef6-4b1affe4e52c" /> | an iteration/cost/queue bound halting a runaway | M5 |
-| 6 | _to add_ | end-to-end run | M6 |
+| 6 | <img width="878" height="472" alt="image" src="https://github.com/user-attachments/assets/7d384d68-801a-4102-b7e8-94d8254a4c5a" />
+ | end-to-end run | M6 |
 
 ## How to run it
 
