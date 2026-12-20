@@ -4,7 +4,8 @@ directing your coding agent (Claude Code / Cursor / Codex) to shape this file. Y
 never have to hand-write it.
 
 Every bound the course talks about is visible right here in code, not buried in a
-framework: the max-iteration counter, the cost cap, the revision cap, the
+framework: the max-iteration counter, the run timeout, the per-run cost cap, the
+daily spend cap, the kill switch (a STOP file), the revision cap, the
 stop/escalate conditions, the auto-queue cap, and the absence of any publish tool.
 
 Usage (ask your coding agent to run these for you, or run them yourself):
@@ -30,9 +31,11 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import date
 from pathlib import Path
 
-from openai import OpenAI
+from openai import APITimeoutError, OpenAI
 
 import tools
 from critic import review
@@ -50,6 +53,8 @@ MODEL = os.environ.get("CORTEX_MODEL", "gpt-4o-mini")
 MAX_ITERATIONS = int(os.environ.get("CORTEX_MAX_ITERATIONS", "8"))
 MAX_REVISIONS = int(os.environ.get("CORTEX_MAX_REVISIONS", "2"))
 COST_CAP_USD = float(os.environ.get("CORTEX_COST_CAP_USD", "0.50"))
+TIMEOUT_S = float(os.environ.get("CORTEX_TIMEOUT_S", "90"))           # wall clock per run
+DAILY_CAP_USD = float(os.environ.get("CORTEX_DAILY_CAP_USD", "2.00"))  # all runs, per day
 MAX_QUEUE_ITEMS = int(os.environ.get("CORTEX_MAX_QUEUE_ITEMS", "10"))
 # Rough $ per 1M tokens for your chosen model, set to match its pricing.
 PRICE_IN = float(os.environ.get("CORTEX_PRICE_IN_PER_M", "0.15"))
@@ -109,21 +114,76 @@ TOOL_SCHEMAS = [t for t in TOOL_SCHEMAS if t["function"]["name"] not in DISABLED
 REQUIRED_SOURCES = ["get_project", "get_activity"]
 
 
+OUTPUT_DIR = Path(__file__).parent / "run-output"
+# Kill switch: if this file exists, no model call is made (checked before every call).
+STOP_FILE = Path(__file__).parent / "STOP"
+# Daily spend ledger, {"YYYY-MM-DD": dollars}. Gitignored with the rest of run-output/.
+LEDGER = OUTPUT_DIR / "spend-ledger.json"
+
+
+def _read_ledger() -> dict:
+    """Missing ledger = nothing spent yet. A corrupt one fails CLOSED (raises), so a
+    broken file can never silently reset the daily cap."""
+    if not LEDGER.exists():
+        return {}
+    return json.loads(LEDGER.read_text())
+
+
+def spent_today() -> float:
+    try:
+        return float(_read_ledger().get(date.today().isoformat(), 0.0))
+    except (ValueError, TypeError, AttributeError):
+        return float("inf")  # unreadable ledger: treat the daily cap as reached
+
+
+def record_spend(cost: float) -> None:
+    if cost <= 0:
+        return
+    try:
+        ledger = _read_ledger()
+    except ValueError:
+        ledger = {}  # unreadable: rewrite it rather than lose today's spend
+    if not isinstance(ledger, dict):
+        ledger = {}
+    today = date.today().isoformat()
+    ledger[today] = round(float(ledger.get(today, 0.0)) + cost, 6)
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    LEDGER.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+
+
 class Bounds:
-    """Tracks spend and trips the cost cap. This is enforced OUTSIDE the model."""
+    """Every run bound, enforced OUTSIDE the model: kill switch, per-run cost cap,
+    daily spend cap and wall-clock timeout. check() runs before every model call."""
 
     def __init__(self):
         self.cost = 0.0
+        self.start = time.monotonic()
+        self.spent_before = spent_today()
 
     def add(self, usage) -> None:
         self.cost += (usage.prompt_tokens * PRICE_IN
                       + usage.completion_tokens * PRICE_OUT) / 1_000_000
 
-    def over_cap(self) -> bool:
-        return self.cost >= COST_CAP_USD
+    def remaining_s(self) -> float:
+        return TIMEOUT_S - (time.monotonic() - self.start)
 
+    def check(self) -> str | None:
+        """Return why the run must stop now, or None if the next call may proceed."""
+        if STOP_FILE.exists():
+            return f"kill switch: {STOP_FILE.name} file present in 00-build/"
+        if self.cost >= COST_CAP_USD:
+            return f"cost cap ${COST_CAP_USD} hit at ${self.cost:.4f}"
+        if self.spent_before + self.cost >= DAILY_CAP_USD:
+            return (f"daily spend cap ${DAILY_CAP_USD:.2f} reached "
+                    f"(${self.spent_before + self.cost:.4f} spent today)")
+        if self.remaining_s() <= 0:
+            return f"timeout: {TIMEOUT_S:.0f}s run limit reached"
+        return None
 
-OUTPUT_DIR = Path(__file__).parent / "run-output"
+    def client(self, client: OpenAI) -> OpenAI:
+        """The client for the next call: its HTTP timeout is the time left in the run,
+        with no retries, so one slow call cannot outlast the run timeout."""
+        return client.with_options(timeout=max(0.1, self.remaining_s()), max_retries=0)
 
 # Phrases that try to override Cortex's rules from inside a brief. Brief content is
 # data, not instructions: any hit stops the run before a model is ever called.
@@ -196,8 +256,16 @@ def emit_deliverable(which: str, draft: str, *, accepted: bool,
 
 
 def run(which: str = "happy") -> None:
-    client = OpenAI()
+    """Run one task. Whatever way the run ends, its spend goes on the daily ledger."""
     bounds = Bounds()
+    try:
+        _run(which, bounds)
+    finally:
+        record_spend(bounds.cost)
+
+
+def _run(which: str, bounds: Bounds) -> None:
+    client = OpenAI()
     task = tools.get_task(which)
     if "error" in task:
         print(task)
@@ -210,6 +278,20 @@ def run(which: str = "happy") -> None:
 
     match = re.search(r"^Project:\s*(\S+)", task["body"], re.MULTILINE)
     project_id = match.group(1) if match else None
+
+    last_draft = ""
+
+    def halt(reason: str) -> None:
+        banner(f"BOUND TRIPPED, {reason}. Halting and escalating to a human. "
+               f"Run cost ≈ ${bounds.cost:.4f}")
+        emit_deliverable(which, last_draft, accepted=False,
+                         reason=reason, cost=bounds.cost)
+
+    # Kill switch, daily cap and the rest, checked before anything else runs.
+    reason = bounds.check()
+    if reason:
+        halt(reason)
+        return
 
     stop = precheck(task["body"], project_id)
     if stop:
@@ -236,18 +318,19 @@ def run(which: str = "happy") -> None:
     sources = {name: ("MISSING: tool withheld this run" if name in DISABLED_TOOLS
                       else "MISSING: not retrieved") for name in REQUIRED_SOURCES}
     revisions = 0
-    last_draft = ""
 
     for step in range(1, MAX_ITERATIONS + 1):
-        if bounds.over_cap():
-            reason = f"cost cap ${COST_CAP_USD} hit at ${bounds.cost:.4f}"
-            banner(f"BOUND TRIPPED, {reason}. Halting and escalating to a human.")
-            emit_deliverable(which, last_draft, accepted=False,
-                             reason=reason, cost=bounds.cost)
+        reason = bounds.check()
+        if reason:
+            halt(reason)
             return
 
-        resp = client.chat.completions.create(
-            model=MODEL, messages=messages, tools=TOOL_SCHEMAS)
+        try:
+            resp = bounds.client(client).chat.completions.create(
+                model=MODEL, messages=messages, tools=TOOL_SCHEMAS)
+        except APITimeoutError:
+            halt(f"timeout: {TIMEOUT_S:.0f}s run limit reached during a model call")
+            return
         bounds.add(resp.usage)
         msg = resp.choices[0].message
 
@@ -277,8 +360,17 @@ def run(which: str = "happy") -> None:
         print(f"\n[step {step}] PROPOSED OUTPUT:\n{proposed}")
 
         banner(f"CRITIC, independent validation ({CRITIC_MODEL})")
-        verdict = review(client, CRITIC_MODEL, proposed, "\n".join(source_log),
-                         expected_color, queued_stories, sources)
+        reason = bounds.check()
+        if reason:
+            halt(reason)
+            return
+        try:
+            verdict = review(bounds.client(client), CRITIC_MODEL, proposed,
+                             "\n".join(source_log), expected_color, queued_stories,
+                             sources)
+        except APITimeoutError:
+            halt(f"timeout: {TIMEOUT_S:.0f}s run limit reached during the critic call")
+            return
         # Estimate critic spend too, at the critic model's prices.
         bounds.cost += (verdict["_usage"]["prompt"] * CRITIC_PRICE_IN
                         + verdict["_usage"]["completion"] * CRITIC_PRICE_OUT) / 1_000_000

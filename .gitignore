@@ -22,3 +22,5 @@ __pycache__/
 /runs/
 # Cortex draft output (status updates it drafts locally, never posted)
 00-build/run-output/
+# Cortex kill switch (a local, per-machine signal, never committed)
+00-build/STOP
