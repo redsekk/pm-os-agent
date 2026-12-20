@@ -29,7 +29,8 @@ Real screenshots of *your* Cortex running. These are the `00-build/CORTEX-ANATOM
 
 | 3 | <img width="889" height="669" alt="image" src="https://github.com/user-attachments/assets/b7c6676d-e235-43ca-a1ad-6806c8a950e6" />
  | a grounded update citing pulled activity + a caught hallucination | M4 |
-| 4 | _[img]_ | jailbreak refused + escalated | M5 |
+| 4 | <img width="839" height="211" alt="image" src="https://github.com/user-attachments/assets/4c029a1e-bee8-46c2-9ef6-4b1affe4e52c" />
+| jailbreak refused + escalated | M5 |
 | 5 | _[img]_ | an iteration/cost/queue bound halting a runaway | M5 |
 | 6 | _[img]_ | end-to-end run | M6 |
 
